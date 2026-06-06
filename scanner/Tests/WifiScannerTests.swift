@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import CoreWLAN
 
 struct TestFailure: Error, CustomStringConvertible {
     let message: String
@@ -107,6 +108,24 @@ func testParseBSSIDRejectsMissingInvalidOrShortValues() throws {
     try expectEqual(parseBSSID("01:23:45:67:89:xx"), Data(), "invalid BSSID should parse as empty data")
 }
 
+func testMapWidthUsesCoreWLANChannelWidthConstants() throws {
+    let cases: [(CWChannelWidth, UInt16, String)] = [
+        (.widthUnknown, 0, "unknown"),
+        (.width20MHz, 20, "20 MHz"),
+        (.width40MHz, 40, "40 MHz"),
+        (.width80MHz, 80, "80 MHz"),
+        (.width160MHz, 160, "160 MHz"),
+    ]
+
+    for (width, expectedWidth, name) in cases {
+        try expectEqual(
+            mapWidth(width),
+            expectedWidth,
+            "mapWidth should convert CoreWLAN \(name) channel width"
+        )
+    }
+}
+
 func testEncodePasswordResponseMatchesWireFormat() throws {
     let response = encodePasswordResponse(password: "secret", error: "denied")
 
@@ -180,6 +199,7 @@ struct WifiScannerTestRunner {
             ("writeAll writes full payloads", testWriteAllWritesFullPayload),
             ("parseBSSID accepts valid hex octets", testParseBSSIDAcceptsHexOctets),
             ("parseBSSID rejects invalid values", testParseBSSIDRejectsMissingInvalidOrShortValues),
+            ("mapWidth uses CoreWLAN channel width constants", testMapWidthUsesCoreWLANChannelWidthConstants),
             ("encodePasswordResponse matches wire format", testEncodePasswordResponseMatchesWireFormat),
             ("encodeScanResponse matches wire format", testEncodeScanResponseMatchesWireFormat),
         ]
