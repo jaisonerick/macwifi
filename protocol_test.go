@@ -78,7 +78,7 @@ func TestReadHeader(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := readHeader(bytes.NewReader(tt.frame))
+			version, got, err := readHeader(bytes.NewReader(tt.frame))
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("readHeader() error = %v, want containing %q", err, tt.wantErr)
@@ -91,49 +91,76 @@ func TestReadHeader(t *testing.T) {
 			if got != tt.want {
 				t.Fatalf("readHeader() = 0x%02x, want 0x%02x", got, tt.want)
 			}
+			if version != protocolVersion {
+				t.Fatalf("readHeader() version = %d, want %d", version, protocolVersion)
+			}
 		})
 	}
 }
 
-func TestDecodeScanResponse(t *testing.T) {
+func TestDecodeScanResponseV2(t *testing.T) {
 	var body bytes.Buffer
 	writeString16(&body, "")
 	writeUint32(&body, 1)
 	writeNetwork(&body, Network{
-		SSID:         "Office WiFi",
-		BSSID:        "aa:bb:cc:dd:ee:ff",
-		RSSI:         -52,
-		Noise:        -91,
-		Channel:      149,
-		ChannelBand:  Band5GHz,
-		ChannelWidth: 80,
-		Security:     SecurityWPA2Personal,
-		PHYMode:      "802.11ax",
-		Password:     "",
-		Current:      true,
-		Saved:        true,
-	})
+		SSID:                "Office WiFi",
+		BSSID:               "aa:bb:cc:dd:ee:ff",
+		RSSI:                -52,
+		Noise:               -91,
+		Channel:             149,
+		ChannelBand:         Band5GHz,
+		ChannelWidth:        80,
+		Security:            SecurityWPA2Personal,
+		PHYMode:             "802.11ax",
+		InformationElements: []byte{0x30, 0x02, 0x01, 0x00},
+		Password:            "",
+		Current:             true,
+		Saved:               true,
+	}, 2)
 
-	got, err := decodeScanResponse(&body)
+	got, err := decodeScanResponse(&body, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Network{{
-		SSID:         "Office WiFi",
-		BSSID:        "aa:bb:cc:dd:ee:ff",
-		RSSI:         -52,
-		Noise:        -91,
-		Channel:      149,
-		ChannelBand:  Band5GHz,
-		ChannelWidth: 80,
-		Security:     SecurityWPA2Personal,
-		PHYMode:      "802.11ax",
-		Password:     "",
-		Current:      true,
-		Saved:        true,
+		SSID:                "Office WiFi",
+		BSSID:               "aa:bb:cc:dd:ee:ff",
+		RSSI:                -52,
+		Noise:               -91,
+		Channel:             149,
+		ChannelBand:         Band5GHz,
+		ChannelWidth:        80,
+		Security:            SecurityWPA2Personal,
+		PHYMode:             "802.11ax",
+		InformationElements: []byte{0x30, 0x02, 0x01, 0x00},
+		Password:            "",
+		Current:             true,
+		Saved:               true,
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decodeScanResponse() = %#v, want %#v", got, want)
+	}
+}
+
+func TestDecodeScanResponseV1LeavesInformationElementsEmpty(t *testing.T) {
+	var body bytes.Buffer
+	writeString16(&body, "")
+	writeUint32(&body, 1)
+	writeNetwork(&body, Network{
+		SSID:     "Cafe",
+		RSSI:     -42,
+		Security: SecurityWPA2Personal,
+	}, 1)
+
+	got, err := decodeScanResponse(&body, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("decodeScanResponse() returned %d networks, want 1", len(got))
+	}
+	if got[0].InformationElements != nil {
+		t.Fatalf("InformationElements = %x, want nil for v1 response", got[0].InformationElements)
 	}
 }
 
@@ -141,7 +168,7 @@ func TestDecodeScanResponseReturnsRemoteError(t *testing.T) {
 	var body bytes.Buffer
 	writeString16(&body, "Location Services denied.")
 
-	got, err := decodeScanResponse(&body)
+	got, err := decodeScanResponse(&body, protocolVersion)
 	if err == nil || err.Error() != "Location Services denied." {
 		t.Fatalf("decodeScanResponse() error = %v, want remote error", err)
 	}
@@ -156,7 +183,21 @@ func TestDecodeScanResponseIdentifiesTruncatedNetwork(t *testing.T) {
 	writeUint32(&body, 1)
 	writeString16(&body, "Office WiFi")
 
-	_, err := decodeScanResponse(&body)
+	_, err := decodeScanResponse(&body, protocolVersion)
+	if err == nil || !strings.Contains(err.Error(), "network 0") {
+		t.Fatalf("decodeScanResponse() error = %v, want network index", err)
+	}
+}
+
+func TestDecodeScanResponseIdentifiesTruncatedInformationElements(t *testing.T) {
+	var body bytes.Buffer
+	writeString16(&body, "")
+	writeUint32(&body, 1)
+	writeNetwork(&body, Network{SSID: "Office WiFi"}, 1)
+	writeUint32(&body, 4)
+	body.WriteByte(0x30)
+
+	_, err := decodeScanResponse(&body, 2)
 	if err == nil || !strings.Contains(err.Error(), "network 0") {
 		t.Fatalf("decodeScanResponse() error = %v, want network index", err)
 	}
@@ -220,7 +261,7 @@ func TestFormatMAC(t *testing.T) {
 	}
 }
 
-func writeNetwork(w *bytes.Buffer, n Network) {
+func writeNetwork(w *bytes.Buffer, n Network, version uint8) {
 	writeString16(w, n.SSID)
 	writeBytes8(w, []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff})
 	writeInt16(w, int16(n.RSSI))
@@ -239,6 +280,10 @@ func writeNetwork(w *bytes.Buffer, n Network) {
 		flags |= flagSaved
 	}
 	w.WriteByte(flags)
+	if version >= 2 {
+		writeUint32(w, uint32(len(n.InformationElements)))
+		w.Write(n.InformationElements)
+	}
 }
 
 func writeBytes8(w *bytes.Buffer, b []byte) {

@@ -102,18 +102,19 @@ func (s Security) String() string {
 
 // Network is one WiFi network observed by the scanner.
 type Network struct {
-	SSID         string
-	BSSID        string // six-octet MAC, lower-case colon-separated; empty if unavailable
-	RSSI         int    // signal strength, dBm
-	Noise        int    // noise floor, dBm
-	Channel      int    // channel number
-	ChannelBand  Band   // 2.4/5/6 GHz
-	ChannelWidth int    // bandwidth in MHz (20/40/80/160)
-	Security     Security
-	PHYMode      string // "802.11ax" etc.
-	Password     string // always "" from Scan; use Password() separately
-	Current      bool   // connected right now
-	Saved        bool   // in the preferred-networks list
+	SSID                string
+	BSSID               string // six-octet MAC, lower-case colon-separated; empty if unavailable
+	RSSI                int    // signal strength, dBm
+	Noise               int    // noise floor, dBm
+	Channel             int    // channel number
+	ChannelBand         Band   // 2.4/5/6 GHz
+	ChannelWidth        int    // bandwidth in MHz (20/40/80/160)
+	Security            Security
+	PHYMode             string // "802.11ax" etc.
+	InformationElements []byte // raw CoreWLAN informationElementData TLV bytes
+	Password            string // always "" from Scan; use Password() separately
+	Current             bool   // connected right now
+	Saved               bool   // in the preferred-networks list
 }
 
 // Client is a live session against the scanner helper. One helper process
@@ -189,14 +190,14 @@ func (c *Client) Scan(ctx context.Context) ([]Network, error) {
 	if err := writeScanRequest(c.conn); err != nil {
 		return nil, fmt.Errorf("macwifi: write scan request: %w", err)
 	}
-	msgType, err := readHeader(c.conn)
+	version, msgType, err := readHeader(c.conn)
 	if err != nil {
 		return nil, fmt.Errorf("macwifi: read scan response: %w", err)
 	}
 	if msgType != msgTypeScanResponse {
 		return nil, fmt.Errorf("macwifi: expected scan_response, got 0x%02x", msgType)
 	}
-	return decodeScanResponse(c.conn)
+	return decodeScanResponse(c.conn, version)
 }
 
 // Password requests a saved WiFi password for ssid. Returns "" (no error)
@@ -229,7 +230,7 @@ func (c *Client) Password(ctx context.Context, ssid string, opts ...PasswordOpti
 	if err := writePasswordRequest(c.conn, ssid); err != nil {
 		return "", fmt.Errorf("macwifi: write password request: %w", err)
 	}
-	msgType, err := readHeader(c.conn)
+	_, msgType, err := readHeader(c.conn)
 	if err != nil {
 		return "", fmt.Errorf("macwifi: read password response: %w", err)
 	}

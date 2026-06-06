@@ -81,6 +81,7 @@ Available data:
 | `ChannelWidth` | Channel bandwidth in MHz. |
 | `Security` | Open, WEP, WPA, WPA2, WPA3, enterprise, OWE, or unknown. |
 | `PHYMode` | 802.11 mode when available. |
+| `InformationElements` | Raw 802.11 information element TLV bytes, when macOS reports them. |
 | `Current` | Whether the Mac is connected to this network now. |
 | `Saved` | Whether the SSID is in the Mac's preferred networks list. |
 | `Password` | Always empty from `Scan`; use `Password(ctx, ssid)` when needed. |
