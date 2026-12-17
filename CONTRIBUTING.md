@@ -76,9 +76,7 @@ Before opening a PR:
 - If you changed `scanner/Sources/main.swift`, test with `make scanner` and
   `MACWIFI_APP=$PWD/WifiScanner.app go run ./examples/scan`.
 
-Changes to the embedded helper need maintainer approval. Pushes to `main` that
-touch the helper run the signed companion workflow, which signs, notarizes,
-staples, and opens a generated PR for `embedded/WifiScanner.app`.
+Changes to the embedded helper need maintainer approval. A maintainer signs a pull request that touches the helper by running `gh workflow run macos-companion.yml -f pr=<number>`, which signs, notarizes, staples, and pushes the regenerated `embedded/WifiScanner.app` to the pull request branch.
 
 ## Release Notes
 
