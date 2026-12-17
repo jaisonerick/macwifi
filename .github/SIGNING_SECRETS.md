@@ -1,19 +1,13 @@
 # Signing Secrets
 
-The `Signed macOS Companion` workflow runs automatically for pull requests that
-target `main`. When companion source changes, it builds the helper from trusted
-workflow steps, signs it with Developer ID, notarizes it, staples the ticket,
-and pushes the updated `embedded/WifiScanner.app` back to the same pull request
-branch. The generated commit is then verified by a second automatic workflow run
-before the final `Signed companion` check passes.
+The `Signed macOS Companion` workflow runs on every pull request that targets `main`, without any secret. When the companion source changed, its `Signed companion` check fails with the command a maintainer runs to sign it: `gh workflow run macos-companion.yml -f pr=<number>`. That run, started from `main`, builds the helper from trusted workflow steps, signs it with Developer ID, notarizes it, staples the ticket, and pushes the updated `embedded/WifiScanner.app` back to the pull request branch. The push runs the workflow on the pull request again, which verifies the generated commit before the `Signed companion` check passes.
 
 This keeps the signed helper in the pull request before merge. `main` should
 never need a second generated commit after a companion change merges.
 
 ## Security model
 
-- The workflow uses `pull_request_target`, so pull requests cannot change the
-  signing workflow that runs for their own branch.
+- A pull request never reaches a secret: the signing job runs only from `workflow_dispatch`, and the `macos-signing` environment admits only protected branches, so the signing workflow is always the one on `main`.
 - The secret-bearing job refuses companion changes from fork pull requests.
 - The signing job checks out pull request files, but it does not run pull
   request-controlled shell scripts. It runs the shared scripts checked out from
@@ -26,11 +20,7 @@ never need a second generated commit after a companion change merges.
   with the normal CI checks. That blocks merges until the latest pull request
   commit already contains the matching signed helper.
 
-The signing secrets should be stored on the protected `macos-signing`
-environment, not as repository-wide secrets. Keep the environment limited to
-protected branches. Do not require manual environment reviewers if signing must
-run automatically for pull requests; a reviewer gate will pause the signing job
-and prevent the required `Signed companion` check from completing.
+The signing secrets are stored on the protected `macos-signing` environment, not as repository-wide secrets. Keep the environment limited to protected branches. A required reviewer on the environment pauses each signing run until a maintainer approves it.
 
 Required `macos-signing` environment secrets:
 

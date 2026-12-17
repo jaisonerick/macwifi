@@ -1,7 +1,7 @@
 name: Signed macOS Companion
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
     types:
@@ -21,7 +21,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: signed-macos-companion-pr-${{ github.event.pull_request.number || inputs.pr || github.ref }}
+  group: >-
+    signed-macos-companion-pr-${{ github.event.pull_request.number || inputs.pr || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -59,9 +60,9 @@ jobs:
             exit 0
           fi
 
-          pr_json="$(gh pr view "$PR_NUMBER" \
-            --repo "$GITHUB_REPOSITORY" \
-            --json baseRefName,headRefName,headRepository,headRepositoryOwner,headRefOid,isCrossRepository,state)"
+          fields="baseRefName,headRefName,headRepository,headRepositoryOwner"
+          fields+=",headRefOid,isCrossRepository,state"
+          pr_json="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json "$fields")"
 
           state="$(jq -r '.state' <<<"$pr_json")"
           base="$(jq -r '.baseRefName' <<<"$pr_json")"
@@ -110,7 +111,10 @@ jobs:
 
           if [ "$cross_repo" != "false" ]; then
             set_output action fail
-            set_output fail_reason "PR #$PR_NUMBER changes the companion from a fork. A maintainer must move the branch into this repository before signing can run."
+            reason="PR #$PR_NUMBER changes the companion from a fork."
+            reason+=" A maintainer must move the branch into this repository"
+            reason+=" before signing can run."
+            set_output fail_reason "$reason"
             exit 0
           fi
 
@@ -118,11 +122,13 @@ jobs:
           message="$(jq -r '.commit.message' <<<"$commit_json")"
           author_login="$(jq -r '.author.login // ""' <<<"$commit_json")"
           committer_login="$(jq -r '.committer.login // ""' <<<"$commit_json")"
-          expected_message="chore: update signed WifiScanner.app for PR #$PR_NUMBER [skip companion]"
+          expected_message="chore: update signed WifiScanner.app"
+          expected_message+=" for PR #$PR_NUMBER [skip companion]"
 
           generated_commit=false
           if [[ "$message" == "$expected_message"* ]] && {
-            [ "$author_login" = "github-actions[bot]" ] || [ "$committer_login" = "github-actions[bot]" ];
+            [ "$author_login" = "github-actions[bot]" ] \
+              || [ "$committer_login" = "github-actions[bot]" ];
           }; then
             generated_commit=true
           fi
@@ -142,7 +148,7 @@ jobs:
     name: Build, sign, and notarize companion
     runs-on: macos-latest
     needs: plan
-    if: needs.plan.outputs.action == 'sign'
+    if: needs.plan.outputs.action == 'sign' && github.event_name == 'workflow_dispatch'
     environment: macos-signing
     permissions:
       contents: read
@@ -181,7 +187,8 @@ jobs:
           echo "::add-mask::$MACWIFI_AUTOMATION_TOKEN"
 
           missing=()
-          for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD MACWIFI_AUTOMATION_TOKEN; do
+          for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_ID \
+            APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD MACWIFI_AUTOMATION_TOKEN; do
             if [ -z "${!name}" ]; then
               missing+=("$name")
             fi
@@ -262,9 +269,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$APP_BUNDLE"
-          git commit -m "chore: update signed WifiScanner.app for PR #${{ needs.plan.outputs.pr_number }} [skip companion]"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${{ needs.plan.outputs.push_repo }}.git" \
-            "HEAD:${{ needs.plan.outputs.push_branch }}"
+          message="chore: update signed WifiScanner.app"
+          message+=" for PR #${{ needs.plan.outputs.pr_number }} [skip companion]"
+          git commit -m "$message"
+          remote="https://x-access-token:${GH_TOKEN}@github.com"
+          remote+="/${{ needs.plan.outputs.push_repo }}.git"
+          git push "$remote" "HEAD:${{ needs.plan.outputs.push_branch }}"
 
       - name: Report unchanged embedded helper
         if: steps.embedded_changes.outputs.changed == 'false'
@@ -334,6 +344,8 @@ jobs:
       - name: Require signed companion state
         env:
           ACTION: ${{ needs.plan.outputs.action }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
           FAIL_REASON: ${{ needs.plan.outputs.fail_reason }}
           PLAN_RESULT: ${{ needs.plan.result }}
           SIGN_RESULT: ${{ needs.sign.result }}
@@ -353,6 +365,11 @@ jobs:
               echo "No signed companion update is required."
               ;;
             sign)
+              if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+                echo "The companion changed and needs signing. A maintainer runs:" >&2
+                echo "  gh workflow run macos-companion.yml -f pr=$PR_NUMBER" >&2
+                exit 1
+              fi
               if [ "$SIGN_RESULT" != "success" ]; then
                 echo "Signing failed or did not complete." >&2
                 exit 1

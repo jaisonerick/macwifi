@@ -202,14 +202,7 @@ Releases are fully automated. Day-to-day:
    primes `proxy.golang.org`, and attaches the signed `WifiScanner.app`
    zip to the release.
 
-The signed companion workflow handles the helper bundle. Pull requests
-that touch `scanner/Sources/`, `scanner/Info.plist`,
-`scanner/entitlements.plist`, or the helper build scripts trigger a
-macOS runner that builds, codesigns with Developer ID, notarizes,
-staples, and commits the regenerated `embedded/WifiScanner.app` back to
-the PR branch before merge. The workflow expects the environment
-secrets documented in
-[`.github/SIGNING_SECRETS.md`](.github/SIGNING_SECRETS.md).
+The signed companion workflow handles the helper bundle. A pull request that touches `scanner/Sources/`, `scanner/Info.plist`, `scanner/entitlements.plist`, or the helper build scripts waits for a maintainer to run `gh workflow run macos-companion.yml -f pr=<number>`, which starts a macOS runner that builds, codesigns with Developer ID, notarizes, staples, and commits the regenerated `embedded/WifiScanner.app` back to the PR branch before merge. The workflow expects the environment secrets documented in [`.github/SIGNING_SECRETS.md`](.github/SIGNING_SECRETS.md).
 
 ### Local helper rebuild (development only)
 
