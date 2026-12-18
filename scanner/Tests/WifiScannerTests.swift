@@ -114,7 +114,7 @@ func testEncodePasswordResponseMatchesWireFormat() throws {
         Array(response),
         [
             0x4D, 0x57, 0x49, 0x46,
-            0x01,
+            0x02,
             0x02,
             0x06, 0x00, 0x64, 0x65, 0x6E, 0x69, 0x65, 0x64,
             0x06, 0x00, 0x73, 0x65, 0x63, 0x72, 0x65, 0x74,
@@ -134,6 +134,7 @@ func testEncodeScanResponseMatchesWireFormat() throws {
         channelWidth: 80,
         security: 4,
         phyMode: "ax",
+        informationElements: Data([0x30, 0x02, 0x01, 0x00]),
         password: "pw",
         current: true,
         saved: true
@@ -145,7 +146,7 @@ func testEncodeScanResponseMatchesWireFormat() throws {
         Array(response),
         [
             0x4D, 0x57, 0x49, 0x46,
-            0x01,
+            0x02,
             0x01,
             0x00, 0x00,
             0x01, 0x00, 0x00, 0x00,
@@ -160,8 +161,37 @@ func testEncodeScanResponseMatchesWireFormat() throws {
             0x02, 0x61, 0x78,
             0x02, 0x00, 0x70, 0x77,
             0x03,
+            0x04, 0x00, 0x00, 0x00,
+            0x30, 0x02, 0x01, 0x00,
         ],
         "scan response should match the Go protocol wire format"
+    )
+}
+
+func testEncodeV1ScanResponseOmitsInformationElements() throws {
+    let network = ScannedNetwork(
+        ssid: "Cafe",
+        bssid: Data(),
+        rssi: -42,
+        noise: 0,
+        channel: 1,
+        band: 1,
+        channelWidth: 20,
+        security: 4,
+        phyMode: "",
+        informationElements: Data([0x30, 0x02, 0x01, 0x00]),
+        password: "",
+        current: false,
+        saved: false
+    )
+
+    let response = encodeScanResponse(networks: [network], error: "", protocolVersion: 1)
+
+    try expectEqual(response[4], 0x01, "v1 scan response should use protocol version 1")
+    try expectEqual(
+        Array(response.suffix(1)),
+        [0x00],
+        "v1 scan response should end at flags and omit information elements"
     )
 }
 
@@ -182,6 +212,7 @@ struct WifiScannerTestRunner {
             ("parseBSSID rejects invalid values", testParseBSSIDRejectsMissingInvalidOrShortValues),
             ("encodePasswordResponse matches wire format", testEncodePasswordResponseMatchesWireFormat),
             ("encodeScanResponse matches wire format", testEncodeScanResponseMatchesWireFormat),
+            ("encode v1 scan response omits information elements", testEncodeV1ScanResponseOmitsInformationElements),
         ]
 
         var failures = 0

@@ -9,7 +9,7 @@ package macwifi
 //
 // Frame header (every message):
 //
-//	"MWIF" | u8 version=1 | u8 msgType | body
+//	"MWIF" | u8 version | u8 msgType | body
 //
 // Body layout depends on msgType:
 //
@@ -18,6 +18,10 @@ package macwifi
 //	0x1F close_request     (empty)
 //	0x01 scan_response     u16 errLen | errMsg | u32 count | networks
 //	0x02 password_response u16 errLen | errMsg | u16 pwdLen | pwd
+//
+// Protocol v2 extends each scan_response network with:
+//
+//	u32 informationElementLen | informationElementBytes
 //
 // All multi-byte integers little-endian. Strings are UTF-8.
 
@@ -29,8 +33,9 @@ import (
 )
 
 const (
-	protocolMagic   = "MWIF"
-	protocolVersion = 1
+	protocolMagic      = "MWIF"
+	protocolVersion    = 2
+	minProtocolVersion = 1
 
 	msgTypeScanResponse     = 0x01
 	msgTypePasswordResponse = 0x02
@@ -71,25 +76,24 @@ func writeCloseRequest(w io.Writer) error {
 
 // readHeader reads the "MWIF"|version|msgType prefix. The caller then
 // dispatches on msgType to parse the body.
-func readHeader(r io.Reader) (msgType uint8, err error) {
+func readHeader(r io.Reader) (version, msgType uint8, err error) {
 	var magic [4]byte
 	if _, err := io.ReadFull(r, magic[:]); err != nil {
-		return 0, fmt.Errorf("read magic: %w", err)
+		return 0, 0, fmt.Errorf("read magic: %w", err)
 	}
 	if string(magic[:]) != protocolMagic {
-		return 0, fmt.Errorf("bad magic: got %q, want %q", magic, protocolMagic)
+		return 0, 0, fmt.Errorf("bad magic: got %q, want %q", magic, protocolMagic)
 	}
-	var version uint8
 	if err := readInt(r, &version); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	if version != protocolVersion {
-		return 0, fmt.Errorf("unsupported protocol version %d (want %d)", version, protocolVersion)
+	if version < minProtocolVersion || version > protocolVersion {
+		return 0, 0, fmt.Errorf("unsupported protocol version %d (want %d-%d)", version, minProtocolVersion, protocolVersion)
 	}
 	if err := readInt(r, &msgType); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return msgType, nil
+	return version, msgType, nil
 }
 
 // readError reads the leading u16 errLen | errMsg from a response body.
@@ -110,7 +114,7 @@ func readError(r io.Reader) error {
 }
 
 // decodeScanResponse reads a scan-response body (header already consumed).
-func decodeScanResponse(r io.Reader) ([]Network, error) {
+func decodeScanResponse(r io.Reader, version uint8) ([]Network, error) {
 	if err := readError(r); err != nil {
 		return nil, err
 	}
@@ -120,7 +124,7 @@ func decodeScanResponse(r io.Reader) ([]Network, error) {
 	}
 	nets := make([]Network, 0, count)
 	for i := uint32(0); i < count; i++ {
-		n, err := decodeNetwork(r)
+		n, err := decodeNetwork(r, version)
 		if err != nil {
 			return nil, fmt.Errorf("network %d: %w", i, err)
 		}
@@ -137,7 +141,7 @@ func decodePasswordResponse(r io.Reader) (string, error) {
 	return readString16(r)
 }
 
-func decodeNetwork(r io.Reader) (Network, error) {
+func decodeNetwork(r io.Reader, version uint8) (Network, error) {
 	var n Network
 
 	ssid, err := readString16(r)
@@ -207,6 +211,14 @@ func decodeNetwork(r io.Reader) (Network, error) {
 	n.Current = flags&flagCurrent != 0
 	n.Saved = flags&flagSaved != 0
 
+	if version >= 2 {
+		ies, err := readBytes32(r)
+		if err != nil {
+			return n, err
+		}
+		n.InformationElements = ies
+	}
+
 	return n, nil
 }
 
@@ -214,6 +226,19 @@ func readInt(r io.Reader, v any) error { return binary.Read(r, byteOrder, v) }
 
 func readBytes8(r io.Reader) ([]byte, error) {
 	var n uint8
+	if err := readInt(r, &n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	buf := make([]byte, n)
+	_, err := io.ReadFull(r, buf)
+	return buf, err
+}
+
+func readBytes32(r io.Reader) ([]byte, error) {
+	var n uint32
 	if err := readInt(r, &n); err != nil {
 		return nil, err
 	}

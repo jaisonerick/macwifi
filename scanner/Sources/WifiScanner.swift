@@ -36,6 +36,9 @@ struct BinaryWriter {
         let b = Array(s.utf8); precondition(b.count <= 0xFFFF)
         putU16LE(UInt16(b.count)); data.append(contentsOf: b)
     }
+    mutating func putBytes32(_ b: Data) {
+        putU32LE(UInt32(b.count)); data.append(b)
+    }
     mutating func putBytes8(_ b: Data) {
         precondition(b.count <= 0xFF); putU8(UInt8(b.count)); data.append(b)
     }
@@ -129,6 +132,7 @@ struct ScannedNetwork {
     var channelWidth: UInt16
     var security: UInt8
     var phyMode: String
+    var informationElements: Data
     var password: String
     var current: Bool
     var saved: Bool
@@ -208,7 +212,9 @@ func runScan() throws -> [ScannedNetwork] {
             band: ch.map { mapBand($0.channelBand) } ?? 0,
             channelWidth: ch.map { mapWidth($0.channelWidth) } ?? 0,
             security: detectSecurity(n),
-            phyMode: "", password: "",
+            phyMode: "",
+            informationElements: n.informationElementData ?? Data(),
+            password: "",
             current: currentSSID == ssid, saved: saved.contains(ssid)
         ))
     }
@@ -216,7 +222,7 @@ func runScan() throws -> [ScannedNetwork] {
         out.append(ScannedNetwork(
             ssid: ssid, bssid: Data(),
             rssi: 0, noise: 0, channel: 0, band: 0, channelWidth: 0,
-            security: 0, phyMode: "", password: "",
+            security: 0, phyMode: "", informationElements: Data(), password: "",
             current: currentSSID == ssid, saved: true
         ))
     }
@@ -251,9 +257,9 @@ func keychainPassword(ssid: String) -> (String, String) {
 
 // ─────────────────────────── encoders ──────────────────────────────────────
 
-func encodeScanResponse(networks: [ScannedNetwork], error: String) -> Data {
+func encodeScanResponse(networks: [ScannedNetwork], error: String, protocolVersion: UInt8 = 2) -> Data {
     var w = BinaryWriter()
-    w.putMagic("MWIF"); w.putU8(1); w.putU8(0x01)
+    w.putMagic("MWIF"); w.putU8(protocolVersion); w.putU8(0x01)
     w.putString16(error)
     w.putU32LE(UInt32(networks.count))
     for n in networks {
@@ -265,13 +271,16 @@ func encodeScanResponse(networks: [ScannedNetwork], error: String) -> Data {
         var f: UInt8 = 0
         if n.current { f |= 0x01 }; if n.saved { f |= 0x02 }
         w.putU8(f)
+        if protocolVersion >= 2 {
+            w.putBytes32(n.informationElements)
+        }
     }
     return w.data
 }
 
-func encodePasswordResponse(password: String, error: String) -> Data {
+func encodePasswordResponse(password: String, error: String, protocolVersion: UInt8 = 2) -> Data {
     var w = BinaryWriter()
-    w.putMagic("MWIF"); w.putU8(1); w.putU8(0x02)
+    w.putMagic("MWIF"); w.putU8(protocolVersion); w.putU8(0x02)
     w.putString16(error)
     w.putString16(password)
     return w.data
@@ -295,7 +304,7 @@ func connectLoopback(port: UInt16) -> Int32? {
     return fd
 }
 
-func handleScan(fd: Int32) {
+func handleScan(fd: Int32, protocolVersion: UInt8) {
     let nets: [ScannedNetwork]
     let err: String
     do {
@@ -306,13 +315,13 @@ func handleScan(fd: Int32) {
     } catch {
         nets = []; err = "\(error)"
     }
-    _ = writeAll(fd, encodeScanResponse(networks: nets, error: err))
+    _ = writeAll(fd, encodeScanResponse(networks: nets, error: err, protocolVersion: protocolVersion))
 }
 
-func handlePassword(fd: Int32) -> Bool {
+func handlePassword(fd: Int32, protocolVersion: UInt8) -> Bool {
     guard let ssid = readString16(fd) else { return false }
     let (pw, err) = keychainPassword(ssid: ssid)
-    return writeAll(fd, encodePasswordResponse(password: pw, error: err))
+    return writeAll(fd, encodePasswordResponse(password: pw, error: err, protocolVersion: protocolVersion))
 }
 
 func runService(port: UInt16) {
@@ -325,14 +334,14 @@ func runService(port: UInt16) {
     loop: while true {
         // Expect a header: 4 magic + 1 version + 1 msgType
         guard let magic = readExact(fd, 4), String(data: magic, encoding: .ascii) == "MWIF" else { break }
-        guard let version = readU8(fd), version == 1 else { break }
+        guard let version = readU8(fd), version == 1 || version == 2 else { break }
         guard let msgType = readU8(fd) else { break }
 
         switch msgType {
         case 0x10: // scan_request
-            handleScan(fd: fd)
+            handleScan(fd: fd, protocolVersion: version)
         case 0x11: // password_request
-            if !handlePassword(fd: fd) { break loop }
+            if !handlePassword(fd: fd, protocolVersion: version) { break loop }
         case 0x1F: // close_request
             break loop
         default:
